@@ -641,7 +641,7 @@ export function useStoryGenerator({
         const excludeFromContext = useGeneralABC && result.c.excludeFromContext === true;
         const metadata = {abcSceneProgress:useGeneralABC?result.sceneProgress:undefined,abcExcludeFromContext:excludeFromContext,shouldPause:!result.shouldEnd, shouldEnd:result.shouldEnd===true, endingName:result.endingName, narrativeState:result.after, narrativeHistory:result.history, stateIntegrityValid:true,gistMemory:result.gistMemory};
         const demoLines: DisplayLine[] = [
-          {type:'player',text:input,characterName:playerCharacter.name,metadata:{shouldPause:false,activatedTriggerIds:useGeneralABC?result.trigger?.activatedIds:undefined}} as DisplayLine,
+          {type:'player',text:input,characterName:playerCharacter.name,metadata:{shouldPause:false,abcExcludeFromContext:excludeFromContext,activatedTriggerIds:useGeneralABC?result.trigger?.activatedIds:undefined}} as DisplayLine,
           {type:'character',text:result.c.dialogue,characterName:result.c.speaker,characterId:characters.find(c=>c.name===result.c.speaker)?.uuid,metadata:{shouldPause:false,abcExcludeFromContext:excludeFromContext}} as DisplayLine,
           {type:'narration',text:result.c.narration,metadata} as DisplayLine,
         ];
