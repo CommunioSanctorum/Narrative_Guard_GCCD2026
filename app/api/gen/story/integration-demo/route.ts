@@ -17,6 +17,33 @@ import {callAnthropicAPI} from '../../utils';
 import {interpretAction,validateContext} from '@/lib/action-interpreter/core.mjs';
 import {catalog,decideTrade,parseNarrative} from '@/lib/integration-demo/trade.mjs';
 import {normalizeGameState,validateStateProposal,verifyStateHistory,createInitialStateHistory,appendStateHistory,type StateHistoryEntry,type StateProposal} from '@/app/lib/narrative-state';
+
+function applyUnvalidatedStateProposal(current: ReturnType<typeof normalizeGameState>, proposal: StateProposal): ReturnType<typeof normalizeGameState> {
+ const raw=proposal as unknown as Record<string,unknown>;
+ const customPatch=raw.customStats&&typeof raw.customStats==='object'&&!Array.isArray(raw.customStats)?raw.customStats as Record<string,unknown>:{};
+ const candidate=normalizeGameState({...current,...raw,customStats:{...current.customStats,...customPatch}},current.location);
+ const inventory=candidate.inventory.map(item=>({...item}));
+ const changes=Array.isArray(raw.inventoryChanges)?raw.inventoryChanges:[];
+ for(const value of changes){
+  if(!value||typeof value!=='object'||Array.isArray(value))continue;
+  const change=value as Record<string,unknown>;
+  const name=typeof change.name==='string'?change.name.trim():'';
+  const quantity=Number(change.quantity);
+  if(!name||!Number.isInteger(quantity)||quantity<1)continue;
+  const id=typeof change.id==='string'&&change.id.trim()?change.id.trim():undefined;
+  const index=inventory.findIndex(item=>id?item.id===id:item.name.toLocaleLowerCase()===name.toLocaleLowerCase());
+  if(change.action==='acquire'||change.action==='add'){
+   if(index>=0)inventory[index]={...inventory[index],quantity:Math.min(100000,inventory[index].quantity+quantity)};
+   else inventory.push({id:id??(name.toLowerCase().replace(/[^a-z0-9가-힣]+/g,'-')||`item-${inventory.length}`),name,quantity:Math.min(100000,quantity)});
+  }else if(['use','consume','remove'].includes(String(change.action))&&index>=0){
+   const remaining=Math.max(0,inventory[index].quantity-quantity);
+   if(remaining===0)inventory.splice(index,1);
+   else inventory[index]={...inventory[index],quantity:remaining};
+  }
+ }
+ return normalizeGameState({...candidate,inventory},current.location);
+}
+
 export async function POST(request:Request){
  if(process.env.NODE_ENV!=='development'||(process.env.NEXT_PUBLIC_ABC_DEMO!=='true'&&process.env.NEXT_PUBLIC_ABC_GENERAL!=='true'))return NextResponse.json({error:'통합 데모 비활성'}, {status:404});
  try{
@@ -161,13 +188,13 @@ DEMO EXTENSION (overrides the action enum restriction ONLY for explicit scene mo
  const narrativeOnly=general&&judgment?.status==='narrative_only'&&!selectedTrigger&&checked.valid;
  const dialogueTurn=conversationOnly&&!selectedTrigger&&checked.valid;
  const adjudicatedOutcome=general?classifyGeneralOutcome({valid:checked.valid,selectedTrigger:!!selectedTrigger,dialogueTurn,narrativeOnly,judgment}):checked.valid?trade.outcome:'FAIL';
- const flowOutcome=adjudicatedOutcome==='UNCONFIRMED'?'SUCCESS' as const:adjudicatedOutcome;
- const flowJudgment=adjudicatedOutcome==='UNCONFIRMED'&&checked.valid&&judgment?{...judgment,status:'accepted' as const}:judgment;
- const b={outcome:flowOutcome,reason:checked.valid?trade.reason:checked.reason??'상태 검증 거절',...(dialogueTurn?{decision:'not_applicable'}:judgment?{decision:checked.valid?judgment.status:'undetermined'}:{})};
- const after=checked.valid?checked.state:before;
+ const flowOutcome=adjudicatedOutcome;
+ const flowJudgment=flowOutcome==='SUCCESS'&&checked.valid&&judgment?{...judgment,status:'accepted' as const}:judgment;
+ const b={outcome:flowOutcome,reason:checked.valid?trade.reason:checked.reason??'상태 검증 거절',...(dialogueTurn||judgment?{decision:flowOutcome}:{})};
+ const after=flowOutcome==='SUCCESS'?(checked.valid?checked.state:applyUnvalidatedStateProposal(before,trade.proposal as StateProposal)):before;
  if(!checked.valid){shouldEnd=false;selectedTrigger=undefined;targetSceneId=sceneId;trigger={activatedIds:[],consumedIds:[],reason:'B 상태 검증 거절'};}
  const sceneProgress=commitSceneProgress(priorProgress,sceneId,targetSceneId,flowJudgment,checked.valid);
- history=await appendStateHistory(history,after,`${turnId}: ${b.reason}`,checked.valid&&(flowOutcome==='SUCCESS'||!!selectedTrigger),trade.proposal);
+ history=await appendStateHistory(history,after,`${turnId}: ${b.reason}`,flowOutcome==='SUCCESS'||!!selectedTrigger,trade.proposal);
  const npc=!general&&targetSceneId==='abc-street'?'길 안내자':!general&&targetSceneId==='abc-shop'?'상점 주인':typeof input.npc?.name==='string'?input.npc.name:'Shopkeeper';
  let raw='';let narrative=null;let error:string|null=null;
  const clarificationTurn=general&&openA?.status==='needs_clarification';
