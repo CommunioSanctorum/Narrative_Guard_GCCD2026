@@ -9,3 +9,5 @@ export function parseJudgment(raw: string, sceneText: string, options?: {trigger
 };
 
 export function classifyGeneralOutcome(input: {valid:boolean; selectedTrigger:boolean; dialogueTurn:boolean; narrativeOnly:boolean; judgment?:ReturnType<typeof parseJudgment>}): 'SUCCESS' | 'FAIL' | 'UNCONFIRMED';
+
+export function parseMissionJudgment(...args: Parameters<typeof parseJudgment>): ReturnType<typeof parseJudgment> & {missionRelevance?: 'mission' | 'ambient'};
