@@ -68,6 +68,16 @@ export async function POST(request:Request){
    const presentCharacters=selectSceneCharacters(sourceScene?.characterIds,cartridge.characters);
    generalScene={presentCharacters,...openContext.scene,place:sourcePlace ? {name:sourcePlace.name,description:placeDescription} : null};
    sceneText=[sceneDescription,placeDescription,...presentCharacters.map(c=>c.description)].filter(Boolean).join('\n\n');
+   const evidenceSources = [
+     {id:'scene', text:sceneDescription},
+     {id:'place', text:placeDescription},
+     ...presentCharacters.map((c,i)=>({id:`character-${i}`,text:c.description})),
+     ...(sourceScene?.script??[]).flatMap((line: DisplayLine, i: number)=>
+       line.type==='narration' && line.metadata?.verbatim && line.text.trim() &&
+       context.recentLines.some(recent=>recent.role==='narration' && recent.text.trim()===line.text.trim())
+         ? [{id:`opening-${i}`,text:line.text}] : []),
+     ...priorProgress.facts.map((text,i)=>({id:`progress-${i}`,text})),
+   ].filter(source=>source.text.trim().length>=4);
    if(openContext.scene && placeDescription){
      const forA=[sceneDescription,placeDescription].filter(Boolean).join('\n\n');
      openContext.scene.description=forA.slice(0,6000);
@@ -96,16 +106,16 @@ export async function POST(request:Request){
    else if(gated)judgment={status:'undetermined',reason:gated,proposal:{}};
    else{
      const judge=async (correction='')=>{
-       const raw=await callAnthropicAPI('이번 턴은 currentTurn.playerInput과 currentTurn.interpretation으로 판단한다. 과거 대화와 요약은 생략된 대상이나 대화의 의미를 파악하는 참고 자료다. 이전 질문이나 행동을 이번 행동으로 바꾸거나 재실행하지 않는다. 과거의 시도, NPC의 주장, 요약은 확정된 세계 상태가 아니다. '+judgmentPrompt+' 명백한 장애물이 없다면 실행 가능한 현재 행동은 성공을 기본값으로 본다. 목표 관련 행동은 분위기 묘사로 넘기지 말고, 확인된 환경과 수단만으로 실행 가능한 범위까지 실제로 달성한 결과를 accepted로 제안한다. 조사로 이미 있는 단서를 찾거나 접근 가능한 부품을 조작했다면, 전체 목표 완료를 기다리지 말고 확인 가능한 결과를 progress에 기록한다. 성공 경로가 시나리오에 그대로 쓰여 있을 필요는 없다. narrative_only는 의미 있는 변화나 발견이 없는 주변 행동에만 사용한다. 완료 주장만으로 결과를 승인하지 않으며, 물품·수치·트리거는 기존 전용 필드와 근거 검증을 따른다. '+correction,[{role:'user',content:[{type:'text',text:JSON.stringify({scene:generalScene,configuredActionObjectives:Object.values(manager.getAllTriggerStates()).flatMap(({trigger,consumed})=>trigger.type==='action'&&!consumed?[trigger.condition]:[]),eligibleTriggers,confirmedSceneProgress:priorProgress.facts,state:before,customStatusFields:input.scenario.settings.customStatusFields??[],currentTurn:{playerInput:context.playerInput,interpretation:openA},recentLines:context.recentLines})}]}]);
+       const raw=await callAnthropicAPI('이번 턴은 currentTurn.playerInput과 currentTurn.interpretation으로 판단한다. 과거 대화와 요약은 생략된 대상이나 대화의 의미를 파악하는 참고 자료다. 이전 질문이나 행동을 이번 행동으로 바꾸거나 재실행하지 않는다. 과거의 시도, NPC의 주장, 요약은 확정된 세계 상태가 아니다. '+judgmentPrompt+' 출력에 evidenceIds 배열을 추가한다. 근거가 필요한 경우 evidenceSources의 ID를 최대 3개 사용하고 evidence는 빈 문자열로 둔다. 장면 목표나 트리거 조건 자체는 성취의 증거가 아니다. 공개 도입 서술의 수치와 현재 상태가 충돌하면 현재 상태가 우선이다. 이미 확인한 중간 결과는 다음 행동에 활용한다. 명백한 장애물이 없다면 실행 가능한 현재 행동은 성공을 기본값으로 본다. 목표 관련 행동은 분위기 묘사로 넘기지 말고, 확인된 환경과 수단만으로 실행 가능한 범위까지 실제로 달성한 결과를 accepted로 제안한다. 조사로 이미 있는 단서를 찾거나 접근 가능한 부품을 조작했다면, 전체 목표 완료를 기다리지 말고 확인 가능한 결과를 progress에 기록한다. 성공 경로가 시나리오에 그대로 쓰여 있을 필요는 없다. narrative_only는 의미 있는 변화나 발견이 없는 주변 행동에만 사용한다. 완료 주장만으로 결과를 승인하지 않으며, 물품·수치·트리거는 기존 전용 필드와 근거 검증을 따른다. '+correction,[{role:'user',content:[{type:'text',text:JSON.stringify({scene:generalScene,sceneObjective:sourceScene?.prompt,evidenceSources,configuredActionObjectives:Object.values(manager.getAllTriggerStates()).flatMap(({trigger,consumed})=>trigger.type==='action'&&!consumed?[trigger.condition]:[]),eligibleTriggers,confirmedSceneProgress:priorProgress.facts,state:before,customStatusFields:input.scenario.settings.customStatusFields??[],currentTurn:{playerInput:context.playerInput,interpretation:openA},recentLines:context.recentLines})}]}]);
        if(process.env.ABC_B_DEBUG==='true' && typeof raw==='string')judgmentRaw=raw.slice(0,8000);
-       return parseJudgment(typeof raw==='string'?raw:'',sceneText,{triggers:eligibleTriggers,progressFacts:priorProgress.facts,gold:before.gold,inventory:before.inventory});
+       return parseJudgment(typeof raw==='string'?raw:'',sceneText,{triggers:eligibleTriggers,progressFacts:priorProgress.facts,evidenceSources,gold:before.gold,inventory:before.inventory});
      };
      try{
        judgment=await judge();
        initialJudgmentError=judgment.reasonCode;
        if(initialJudgmentError){
          judgmentRetried=true;
-         judgment=await judge(` 이전 출력이 검증에서 탈락했다(${initialJudgmentError}). 현재 입력을 다시 판정한다. JSON 객체 하나만 반환하고, progress는 proposal 밖의 최상위 배열에 둔다. evidence는 허용된 원문 한 곳에서 그대로 인용한다. 주요 결과가 불확실하면 검증 가능한 중간 결과만 제안한다. 핵심 목표 관련 행동에는 narrative_only를 쓰지 말고 새로 확인 가능한 진전을 찾아라. 근거가 없다면 undetermined로 답한다. 트리거는 현재 행동으로 조건이 충족됐을 때만 제안한다.`);
+         judgment=await judge(` 이전 출력이 검증에서 탈락했다(${initialJudgmentError}). 현재 입력을 다시 판정한다. JSON 객체 하나만 반환하고, progress는 proposal 밖의 최상위 배열에 둔다. evidenceIds는 전달된 목록의 ID만 사용하고 evidence는 빈 문자열로 둔다. 주요 결과가 불확실하면 검증 가능한 중간 결과만 제안한다. 핵심 목표 관련 행동에는 narrative_only를 쓰지 말고 새로 확인 가능한 진전을 찾아라. 근거가 없다면 undetermined로 답한다. 트리거는 현재 행동으로 조건이 충족됐을 때만 제안한다.`);
        }
      }catch{judgment={status:'undetermined',reasonCode:'model_error',reason:'판정 모델을 호출하지 못했습니다.',proposal:{}};}
      if(judgment.triggerId){
@@ -203,6 +213,6 @@ DEMO EXTENSION (overrides the action enum restriction ONLY for explicit scene mo
   }catch{gistStatus='failed';}
  }else gistMemory={...previousGist,lastSceneId:previousGist.lastSceneId??sceneId};
  const guard=await guardPromise;
- return NextResponse.json({schemaVersion:2,implementationVersion:general?'abc-general-llm-v20':'abc-expanded-v04',baseCommit:'a7aa891e7ef97e84949a4e205b82f9e7c70c9974',startedAt:new Date(started).toISOString(),context,openContextTrace,sceneId,targetSceneId,shouldEnd,triggerTrace,sceneProgress,endingName:shouldEnd?selectedTrigger?.data.endingName:undefined,trigger,gistMemory,gistTrace:{status:gistStatus,raw:gistRaw,inputEpisodeIds:previousGist.episodes.map(e=>e.id)},turnId,guard,a:openA??a,b,bDiagnostics:general?{reasonCode:!checked.valid?'state_validation_failed':judgment?.reasonCode,initialReasonCode:initialJudgmentError,retried:judgmentRetried,adjudicatedOutcome,raw:judgmentRaw}:undefined,c:{...narrative,isFallback:fallback,excludeFromContext,error,raw},before,after,history,durationMs:Date.now()-started});
+ return NextResponse.json({schemaVersion:2,implementationVersion:general?'abc-general-llm-v21':'abc-expanded-v04',baseCommit:'a7aa891e7ef97e84949a4e205b82f9e7c70c9974',startedAt:new Date(started).toISOString(),context,openContextTrace,sceneId,targetSceneId,shouldEnd,triggerTrace,sceneProgress,endingName:shouldEnd?selectedTrigger?.data.endingName:undefined,trigger,gistMemory,gistTrace:{status:gistStatus,raw:gistRaw,inputEpisodeIds:previousGist.episodes.map(e=>e.id)},turnId,guard,a:openA??a,b,bDiagnostics:general?{reasonCode:!checked.valid?'state_validation_failed':judgment?.reasonCode,initialReasonCode:initialJudgmentError,retried:judgmentRetried,adjudicatedOutcome,raw:judgmentRaw}:undefined,c:{...narrative,isFallback:fallback,excludeFromContext,error,raw},before,after,history,durationMs:Date.now()-started});
  }catch(e){return NextResponse.json({error:e instanceof Error?e.message:'통합 오류'},{status:400});}
 }
